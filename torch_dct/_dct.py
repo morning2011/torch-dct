@@ -54,7 +54,7 @@ def idct1(X):
     return dct1(X) / (2 * (n - 1))
 
 
-def dct(x, norm=None):
+def dct(x, norm=None, lengths=None, mask=None, **length_aliases):
     """
     Discrete Cosine Transform, Type II (a.k.a. the DCT)
 
@@ -63,8 +63,31 @@ def dct(x, norm=None):
 
     :param x: the input signal
     :param norm: the normalization, None or 'ortho'
+    :param lengths: optional per-row true window lengths for mixed-length
+        (ragged) batches.  When given, ``x`` is a padded batch of shape
+        ``(B, L)`` and every row is transformed with its own length; see
+        :func:`torch_dct.mixed.dct_mixed`.  When omitted (the default) the
+        original fixed-length behaviour is used unchanged.
+    :param mask: optional validity mask used instead of ``lengths``
     :return: the DCT-II of the signal over the last dimension
     """
+    # Tolerate ``dct(x, lengths)`` where a lengths specification occupies the
+    # historical second positional slot (``norm``); the original ``norm``
+    # only ever takes None or the string ``'ortho'``.
+    if lengths is None and norm is not None and not isinstance(norm, str):
+        lengths, norm = norm, None
+
+    if lengths is not None or mask is not None or length_aliases:
+        from .mixed import dct_mixed
+
+        return dct_mixed(
+            x,
+            lengths=lengths,
+            norm=norm,
+            mask=mask,
+            **length_aliases,
+        )
+
     x_shape = x.shape
     N = x_shape[-1]
     x = x.contiguous().view(-1, N)
@@ -88,7 +111,7 @@ def dct(x, norm=None):
     return V
 
 
-def idct(X, norm=None):
+def idct(X, norm=None, lengths=None, mask=None, **length_aliases):
     """
     The inverse to DCT-II, which is a scaled Discrete Cosine Transform, Type III
 
@@ -99,8 +122,26 @@ def idct(X, norm=None):
 
     :param X: the input signal
     :param norm: the normalization, None or 'ortho'
+    :param lengths: optional per-row true coefficient lengths for mixed-length
+        batches; see :func:`torch_dct.mixed.idct_mixed`.  When omitted the
+        original fixed-length behaviour is used unchanged.
+    :param mask: optional validity mask used instead of ``lengths``
     :return: the inverse DCT-II of the signal over the last dimension
     """
+    # Tolerate ``idct(X, lengths)`` positional style (see ``dct``).
+    if lengths is None and norm is not None and not isinstance(norm, str):
+        lengths, norm = norm, None
+
+    if lengths is not None or mask is not None or length_aliases:
+        from .mixed import idct_mixed
+
+        return idct_mixed(
+            X,
+            lengths=lengths,
+            norm=norm,
+            mask=mask,
+            **length_aliases,
+        )
 
     x_shape = X.shape
     N = x_shape[-1]
