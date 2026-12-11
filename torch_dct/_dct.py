@@ -214,8 +214,9 @@ class LinearDCT(nn.Linear):
         super(LinearDCT, self).__init__(in_features, in_features, bias=bias)
 
     def reset_parameters(self):
-        # initialise using dct function
-        I = torch.eye(self.N)
+        # initialise using dct function, computed in the weight's own
+        # dtype and device so that no precision is lost to a cast
+        I = torch.eye(self.N, dtype=self.weight.dtype, device=self.weight.device)
         if self.type == 'dct1':
             self.weight.data = dct1(I).data.t()
         elif self.type == 'idct1':
@@ -225,6 +226,15 @@ class LinearDCT(nn.Linear):
         elif self.type == 'idct':
             self.weight.data = idct(I, norm=self.norm).data.t()
         self.weight.requires_grad = False # don't learn this!
+
+    def _apply(self, fn, recurse=True):
+        # Recompute the frozen transform weights after any dtype/device
+        # migration (e.g. .double(), .float(), .to(), .cuda()) instead of
+        # casting the stale values, so that e.g. switching to float64
+        # yields weights accurate to full double precision.
+        module = super(LinearDCT, self)._apply(fn, recurse)
+        self.reset_parameters()
+        return module
 
 
 def apply_linear_2d(x, linear_layer):
