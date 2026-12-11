@@ -1,3 +1,5 @@
+import operator
+
 import numpy as np
 import torch
 import torch.nn as nn
@@ -27,31 +29,94 @@ except ImportError:
 
 
 
-def dct1(x):
+def _normalize_dims(dim, ndim):
+    """Normalize a single integer or a sequence of integers into a tuple of
+    non-negative, unique axis indices. Raises ValueError on duplicates or
+    out-of-range indices."""
+    if dim is None:
+        return (ndim - 1,)
+    try:
+        dims = (operator.index(dim),)
+    except TypeError:
+        dims = tuple(operator.index(d) for d in dim)
+        if len(dims) == 0:
+            raise ValueError('at least one signal axis must be specified')
+    norm = tuple(d % ndim for d in dims)
+    if any(d >= ndim or d < -ndim for d in dims):
+        raise ValueError(
+            'dim out of range (got {} for a tensor with {} dimensions)'
+            .format(dim, ndim))
+    if len(set(norm)) != len(norm):
+        raise ValueError('dim contains duplicated axes: {}'.format(dim))
+    return norm
+
+
+def _dct1_single(x, dim):
+    """DCT-I applied along one arbitrary axis. The input is never modified;
+    all operations are out-of-place so autograd works for any storage
+    layout."""
+    x_shape = x.shape
+    n = x_shape[dim]
+    # Bring the signal axis to the last position without relying on a
+    # particular memory layout, and work on a contiguous private copy.
+    xt = x.transpose(dim, -1).contiguous()
+    flat = xt.view(-1, n)
+    flat = torch.cat([flat, flat.flip([1])[:, 1:-1]], dim=1)
+    flat = dct1_rfft_impl(flat)[:, :, 0]
+    # Reshape back to the transposed layout, then undo the swap on the
+    # full-rank tensor so every (batch) axis keeps its original position.
+    return flat.view(*xt.shape).transpose(dim, -1)
+
+
+def dct1(x, dim=None, axis=None):
     """
     Discrete Cosine Transform, Type I
 
     :param x: the input signal
-    :return: the DCT-I of the signal over the last dimension
+    :param dim: the axis (an integer) or axes (a sequence of integers) along
+        which the transform is taken. ``None`` (the default) means the last
+        axis, matching the original single-axis calling convention. Negative
+        indices are counted from the last dimension. All other (batch)
+        dimensions are left untouched and keep their meaning.
+    :param axis: alias of ``dim`` (only one of them may be given).
+    :return: the DCT-I of the signal over the selected axis/axes. When
+        multiple axes are given the transform is applied independently over
+        each of them.
     """
-    x_shape = x.shape
-    x = x.view(-1, x_shape[-1])
-    x = torch.cat([x, x.flip([1])[:, 1:-1]], dim=1)
+    if axis is not None:
+        if dim is not None:
+            raise ValueError("only one of 'dim' and 'axis' may be specified")
+        dim = axis
+    for d in _normalize_dims(dim, x.dim()):
+        x = _dct1_single(x, d)
+    return x
 
-    return dct1_rfft_impl(x)[:, :, 0].view(*x_shape)
 
-
-def idct1(X):
+def idct1(X, dim=None, axis=None):
     """
     The inverse of DCT-I, which is just a scaled DCT-I
 
     Our definition if idct1 is such that idct1(dct1(x)) == x
 
     :param X: the input signal
-    :return: the inverse DCT-I of the signal over the last dimension
+    :param dim: the axis (an integer) or axes (a sequence of integers) along
+        which the inverse transform is taken. ``None`` (the default) means
+        the last axis, matching the original single-axis calling convention.
+        Negative indices are counted from the last dimension. All other
+        (batch) dimensions are left untouched and keep their meaning.
+    :param axis: alias of ``dim`` (only one of them may be given).
+    :return: the inverse DCT-I of the signal over the selected axis/axes.
     """
-    n = X.shape[-1]
-    return dct1(X) / (2 * (n - 1))
+    if axis is not None:
+        if dim is not None:
+            raise ValueError("only one of 'dim' and 'axis' may be specified")
+        dim = axis
+    dims = _normalize_dims(dim, X.dim())
+    x = dct1(X, dim=dims)
+    scale = 1
+    for d in dims:
+        scale *= 2 * (X.shape[d] - 1)
+    return x / scale
 
 
 def dct(x, norm=None):

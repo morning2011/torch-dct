@@ -48,5 +48,24 @@ assert (torch.abs(x - y)).sum() < 1e-10  # x == y within numerical tolerance
 
 `dct.dct1` and `dct.idct1` are for DCT-I and its inverse. The usage is the same.
 
+### Multi-axis DCT-I
+
+Both `dct.dct1` and `dct.idct1` accept an optional `dim` argument naming one
+axis (an integer) or several axes (a sequence of integers) along which the
+transform is taken. It defaults to the last axis, so existing single-axis code
+keeps working unchanged. Negative indices are supported, non-adjacent signal
+axes are fine, and all other (batch) dimensions keep their meaning and order.
+
+```python
+x = torch.randn(8, 16, 8, 16)
+X = dct.dct1(x, dim=(1, 3))      # transform two non-adjacent signal axes
+y = dct.idct1(X, dim=(1, 3))     # invert over the same axes
+assert torch.abs(x - y).max() < 1e-10
+```
+
+The transform never modifies its input, works with non-contiguous tensors
+(e.g. after `transpose`/`permute`/slicing), and back propagation is supported
+in every storage layout.
+
 Just replace `dct` and `idct` by `dct_2d`, `dct_3d`, `idct_2d`, `idct_3d`, etc
 to get the multidimensional versions.
